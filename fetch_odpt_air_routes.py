@@ -5,7 +5,7 @@ ODPT API (odpt:FlightSchedule) から国内線の就航路線・最短所要時�
 source/air_routes.csv を生成するスクリプト（Python標準ライブラリのみ）
 
 実行例 (PowerShell):
-  $env:ODPT_API_KEY="0qn664i13s1hk5tvzb5rw883aggn7bjdx8uubiq2rlrih7ho6z48pjizfffzdoao"
+  $env:ODPT_API_KEY="SET APIKEY"
   python fetch_odpt_air_routes.py
 """
 

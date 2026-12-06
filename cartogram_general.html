@@ -6,7 +6,7 @@
   <title>時間距離カルトグラム（全国汎用版・任意起点対応）</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="./general_base_data.js"></script>
+  <script src="./general_base_data.js?v=20261206"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -28,6 +28,11 @@
       gap: 10px;
       overflow-y: auto;
       z-index: 1000;
+    }
+    #mapWrap {
+      position: relative;
+      flex: 1;
+      display: flex;
     }
     #map { flex: 1; background: #070b14; }
     h1 { font-size: 16px; color: #38bdf8; line-height: 1.3; }
@@ -81,7 +86,7 @@
     }
     .guide-link:hover { text-decoration: underline; }
     .row { display: flex; gap: 6px; align-items: center; }
-    input[type="text"], input[type="number"] {
+    input[type="text"], input[type="number"], select {
       flex: 1;
       background: #1e293b;
       border: 1px solid #334155;
@@ -91,13 +96,14 @@
       font-size: 12px;
       outline: none;
     }
-    input[type="text"]:focus, input[type="number"]:focus { border-color: #38bdf8; }
+    input[type="text"]:focus, input[type="number"]:focus, select:focus { border-color: #38bdf8; }
     input[type="number"] {
       flex: 0 0 72px;
       width: 72px;
       padding: 4px 6px;
       text-align: right;
     }
+    select { padding: 5px 6px; cursor: pointer; }
     button {
       background: #1e293b;
       color: #e2e8f0;
@@ -157,8 +163,8 @@
     .cand-sub { font-size: 10px; color: #94a3b8; margin-left: 6px; }
     #resultList {
       flex: 1;
-      min-height: 140px;
-      max-height: 220px;
+      min-height: 130px;
+      max-height: 200px;
       overflow-y: auto;
       background: #0b1120;
       border: 1px solid #1e293b;
@@ -188,7 +194,72 @@
       border-top: 1px solid #1e293b;
     }
     .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
-    .stats { font-size: 11px; color: #94a3b8; line-height: 1.55; }
+
+    /* 地図右上フローティング分析HUD */
+    #hudPanel {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 295px;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(6px);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px 12px;
+      z-index: 1000;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      color: #e2e8f0;
+    }
+    #hudHeader {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    #hudTitle {
+      font-size: 12px;
+      font-weight: bold;
+      color: #38bdf8;
+    }
+    #hudToggleBtn {
+      padding: 1px 7px;
+      font-size: 10px;
+      background: #1e293b;
+      border-color: #475569;
+    }
+    #hudBody.collapsed { display: none; }
+    .stats { font-size: 11.5px; color: #cbd5e1; line-height: 1.6; }
+    .stats b { color: #f8fafc; }
+    .disrupt-alert {
+      margin-top: 6px;
+      padding: 5px 7px;
+      background: rgba(127, 29, 29, 0.55);
+      border: 1px solid #ef4444;
+      border-radius: 5px;
+      font-size: 11px;
+      color: #fecaca;
+      line-height: 1.45;
+    }
+    #popCurveWrap {
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px solid #1e293b;
+    }
+    .curve-title {
+      font-size: 10.5px;
+      color: #94a3b8;
+      margin-bottom: 3px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .curve-legend {
+      font-size: 10px;
+      display: flex;
+      gap: 8px;
+      color: #cbd5e1;
+    }
+
     .leaflet-popup-content-wrapper {
       background: #0f172a;
       color: #f8fafc;
@@ -299,6 +370,19 @@
         <label><input type="checkbox" id="chkAllowShinkansen" checked /> 新幹線を使う</label>
         <label><input type="checkbox" id="chkAllowAir" checked /> 航空便を使う</label>
       </div>
+      <div class="row" style="margin-top:2px;">
+        <span style="font-size:11px;color:#94a3b8;white-space:nowrap;">途絶:</span>
+        <select id="disruptionSelect">
+          <option value="none">なし（通常運行）</option>
+          <option value="tokaido">東海道新幹線 運休</option>
+          <option value="sanyo">山陽新幹線 運休</option>
+          <option value="tohoku">東北新幹線 運休</option>
+          <option value="hnd">羽田空港 閉鎖</option>
+          <option value="osaka_ap">伊丹・関空 閉鎖</option>
+          <option value="honshi">本四連絡 途絶</option>
+          <option value="tsugaru">津軽海峡 途絶</option>
+        </select>
+      </div>
     </div>
 
     <div id="carCompareBox" class="panel-box" style="display:none;">
@@ -396,10 +480,28 @@
       <div><span class="dot" style="background:#38bdf8;"></span>空路（飛行機）</div>
       <div><span class="dot" style="background:#f97316;"></span>路線バス・フェリー</div>
     </div>
-    <div class="stats" id="statsBox"></div>
   </div>
 
-  <div id="map"></div>
+  <div id="mapWrap">
+    <div id="map"></div>
+    <div id="hudPanel">
+      <div id="hudHeader">
+        <span id="hudTitle">📊 到達人口・分析サマリー</span>
+        <button type="button" id="hudToggleBtn">最小化</button>
+      </div>
+      <div id="hudBody">
+        <div class="stats" id="statsBox"></div>
+        <div id="disruptImpactBox" class="disrupt-alert" style="display:none;"></div>
+        <div id="popCurveWrap">
+          <div class="curve-title">
+            <span>到達人口カーブ (0〜8時間)</span>
+            <span class="curve-legend" id="curveLegend"></span>
+          </div>
+          <svg id="popCurveSvg" viewBox="0 0 270 112" style="width:100%;height:auto;display:block;"></svg>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div id="scaleModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scaleModalTitle">
     <div class="modal-box">
@@ -454,18 +556,78 @@
   const CAR_UNREACHABLE = 65535;
   const CAR_MAX_WARP_MIN = 1440;
 
-  // Phase 1: IDW平滑化 ＆ モーフィング設定
   const IDW_K_NEIGHBORS = 6;
   const IDW_EPSILON = 0.06;
   const MORPH_DURATION_MS = 400;
 
-  // Phase 2-A: What-if ＆ 2地点勢力圏比較の状態
   let allowShinkansen = true;
   let allowAir = true;
+  let disruptionScenario = "none";
   let carCompareMode = false;
   let compareOriginIdx = -1;
   let popSizeMode = false;
   const COMPARE_TIE_MIN = 10;
+
+  // 通常時（インフラ途絶なし・全手段ON）のベースライン到達時間キャッシュ
+  let baselineOriginKey = "";
+  let baselineTimes = null;
+
+  const DISRUPTION_LABELS = {
+    none: "なし（通常運行）",
+    tokaido: "東海道新幹線 運休",
+    sanyo: "山陽新幹線 運休",
+    tohoku: "東北新幹線 運休",
+    hnd: "羽田空港 閉鎖",
+    osaka_ap: "伊丹・関空 閉鎖",
+    honshi: "本四連絡 途絶",
+    tsugaru: "津軽海峡 途絶",
+  };
+
+  const TOKAIDO_PREFS = new Set([13, 14, 22, 23, 21, 25, 26, 27]);
+  const SANYO_PREFS = new Set([27, 28, 33, 34, 35, 40]);
+  const TOHOKU_PREFS = new Set([13, 11, 9, 7, 4, 3, 2]);
+
+  function prefToBlock(prefCd) {
+    if (prefCd === 1) return 1;
+    if (prefCd >= 2 && prefCd <= 35) return 2;
+    if (prefCd >= 36 && prefCd <= 39) return 3;
+    if (prefCd >= 40 && prefCd <= 46) return 4;
+    if (prefCd === 47) return 5;
+    return 0;
+  }
+
+  function isNodeBlockedByDisruption(nodeIdx, scenario) {
+    if (!scenario || scenario === "none") return false;
+    const name = NODES[nodeIdx][0];
+    if (scenario === "hnd") return name.includes("羽田空港");
+    if (scenario === "osaka_ap") return name.includes("大阪国際空港") || name.includes("関西国際空港");
+    return false;
+  }
+
+  function isEdgeBlockedByDisruption(u, v, em, lid, scenario) {
+    if (!scenario || scenario === "none") return false;
+    const lname = (lid >= 0 && LINES[lid]) ? LINES[lid] : "";
+    const pU = NODES[u][4];
+    const pV = NODES[v][4];
+
+    if (scenario === "tokaido") {
+      if (lname === "東海道新幹線") return true;
+      if (em === 1 && TOKAIDO_PREFS.has(pU) && TOKAIDO_PREFS.has(pV)) return true;
+    } else if (scenario === "sanyo") {
+      if (lname === "山陽新幹線") return true;
+      if (em === 1 && SANYO_PREFS.has(pU) && SANYO_PREFS.has(pV)) return true;
+    } else if (scenario === "tohoku") {
+      if (lname === "東北新幹線") return true;
+      if (em === 1 && TOHOKU_PREFS.has(pU) && TOHOKU_PREFS.has(pV)) return true;
+    } else if (scenario === "honshi") {
+      const bU = prefToBlock(pU), bV = prefToBlock(pV);
+      if ((bU === 2 && bV === 3) || (bU === 3 && bV === 2)) return true;
+    } else if (scenario === "tsugaru") {
+      const bU = prefToBlock(pU), bV = prefToBlock(pV);
+      if ((bU === 1 && bV === 2) || (bU === 2 && bV === 1)) return true;
+    }
+    return false;
+  }
 
   const MODE_COLORS = {
     0: "#22c55e",
@@ -519,7 +681,6 @@
   let morphRafId = null;
   let isInitialized = false;
 
-  // Phase 4: Web Worker 管理
   let calcWorker = null;
   let workerReady = false;
   let workerJobId = 0;
@@ -582,10 +743,10 @@
 
   function getMarkerRadius(zoom, pop) {
     const base = getBaseMarkerRadius(zoom);
-    if (!popSizeMode) return base;
-    if (!pop || pop <= 0) return Math.max(1.2, base * 0.45);
-    const scale = Math.pow(pop / 40000, 0.32);
-    return Math.max(1.4, Math.min(base * 3.6, base * scale));
+    if (!popSizeMode || !pop || pop <= 0) return base;
+    const boost = Math.max(0, Math.log10(pop / 10000));
+    const scale = 1.0 + boost * 0.55;
+    return Math.min(base * 2.6, base * scale);
   }
 
   function getNearestMuniIndex(lat, lon) {
@@ -943,6 +1104,7 @@
       const conds = [];
       if (!allowShinkansen) conds.push("新幹線OFF");
       if (!allowAir) conds.push("航空便OFF");
+      if (disruptionScenario !== "none") conds.push(DISRUPTION_LABELS[disruptionScenario]);
       const condText = conds.length > 0 ? ` [${conds.join(" / ")}]` : "";
       sub.textContent = `公共交通 vs 自動車 速度比較${condText}`;
 
@@ -984,6 +1146,7 @@
       const conds = [];
       if (!allowShinkansen) conds.push("新幹線OFF");
       if (!allowAir) conds.push("航空便OFF");
+      if (disruptionScenario !== "none") conds.push(DISRUPTION_LABELS[disruptionScenario]);
       const condText = conds.length > 0 ? ` [${conds.join(" / ")}]` : "";
       sub.textContent = `全国任意起点対応（公共交通機関・地形変形版）${condText}`;
 
@@ -1144,7 +1307,11 @@
     }
   }
 
-  function runDijkstra(seeds) {
+  function runDijkstra(seeds, opts = {}) {
+    const useShink = (opts.allowShinkansen !== undefined) ? opts.allowShinkansen : allowShinkansen;
+    const useAir = (opts.allowAir !== undefined) ? opts.allowAir : allowAir;
+    const scenario = (opts.disruption !== undefined) ? opts.disruption : disruptionScenario;
+
     const n = NODES.length;
     const dist = new Float64Array(n);
     const modes = new Uint8Array(n);
@@ -1211,6 +1378,7 @@
     }
 
     for (const [u, c, m] of seeds) {
+      if (isNodeBlockedByDisruption(u, scenario)) continue;
       if (c < dist[u]) {
         dist[u] = c;
         modes[u] = m;
@@ -1235,8 +1403,10 @@
         const em = e[2];
         const lid = e.length > 3 ? e[3] : -1;
 
-        if (!allowShinkansen && em === 1) continue;
-        if (!allowAir && em === 3) continue;
+        if (!useShink && em === 1) continue;
+        if (!useAir && em === 3) continue;
+        if (isNodeBlockedByDisruption(v, scenario)) continue;
+        if (isEdgeBlockedByDisruption(u, v, em, lid, scenario)) continue;
 
         let extraPenalty = 0.0;
         if (uAir === 1 && em === 3) extraPenalty += 60.0;
@@ -1259,6 +1429,99 @@
       }
     }
     return { dist, modes, usedAir, prevNode, prevLine };
+  }
+
+  function computeMuniTimesFromDijkstra(lat, lon, originBlock, res, useAir) {
+    const times = new Float64Array(MUNIS.length);
+    const distArr = res.dist;
+    const usedAirArr = res.usedAir;
+    for (let i = 0; i < MUNIS.length; i++) {
+      const m = MUNIS[i];
+      const tRail = (m.st >= 0 && isFinite(distArr[m.st])) ? (distArr[m.st] + m.sta) : Infinity;
+      const distFromOrigin = haversineKm(lat, lon, m.lat, m.lon);
+      const sameBlockMainland = (m.isl === 0 && originBlock !== 0 && m.blk === originBlock);
+      const allowAirMuni = useAir && (!sameBlockMainland || distFromOrigin >= 100.0);
+      const hasAp = (m.ap >= 0 && isFinite(distArr[m.ap]));
+      const actuallyFlew = (hasAp && usedAirArr[m.ap] === 1);
+      const tAir = (allowAirMuni && hasAp && (actuallyFlew || !isFinite(tRail)))
+        ? (distArr[m.ap] + m.apa)
+        : Infinity;
+      times[i] = Math.min(tRail, tAir);
+    }
+    return times;
+  }
+
+  function calcPopulationMedian(timesArr) {
+    if (TOTAL_POP <= 0) return Infinity;
+    const pairs = [];
+    for (let i = 0; i < MUNIS.length; i++) {
+      const t = timesArr[i];
+      const p = MUNIS[i].pop || 0;
+      if (isFinite(t) && p > 0) pairs.push([t, p]);
+    }
+    pairs.sort((a, b) => a[0] - b[0]);
+    const half = TOTAL_POP * 0.5;
+    let cum = 0;
+    for (let i = 0; i < pairs.length; i++) {
+      cum += pairs[i][1];
+      if (cum >= half) return pairs[i][0];
+    }
+    return Infinity;
+  }
+
+  function renderPopCurve(seriesList) {
+    const svg = document.getElementById("popCurveSvg");
+    const legEl = document.getElementById("curveLegend");
+    if (!svg || TOTAL_POP <= 0) return;
+
+    const W = 270, H = 112;
+    const padL = 28, padR = 8, padT = 8, padB = 18;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const maxMin = 480; // 8時間
+    const stepMin = 15;
+
+    let html = "";
+    // 背景グリッド
+    for (const pct of [0, 25, 50, 75, 100]) {
+      const y = padT + plotH * (1 - pct / 100);
+      html += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${pct === 50 ? '#334155' : '#1e293b'}" stroke-width="${pct === 50 ? 1 : 0.7}" stroke-dasharray="${pct === 50 ? '2,2' : ''}" />`;
+      if (pct % 50 === 0) {
+        html += `<text x="${padL - 4}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="8.5">${pct}%</text>`;
+      }
+    }
+    for (let h = 0; h <= 8; h += 2) {
+      const x = padL + plotW * (h / 8);
+      html += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="#1e293b" stroke-width="0.7" />`;
+      html += `<text x="${x.toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="#64748b" font-size="8.5">${h}h</text>`;
+    }
+
+    // フィルタ縦線
+    if (isFinite(maxFilterMin) && maxFilterMin > 0 && maxFilterMin <= maxMin) {
+      const fx = padL + plotW * (maxFilterMin / maxMin);
+      html += `<line x1="${fx.toFixed(1)}" y1="${padT}" x2="${fx.toFixed(1)}" y2="${H - padB}" stroke="#facc15" stroke-width="1" stroke-dasharray="2,2" />`;
+    }
+
+    const legItems = [];
+    for (const s of seriesList) {
+      const pts = [];
+      for (let t = 0; t <= maxMin; t += stepMin) {
+        let sumPop = 0;
+        for (let i = 0; i < MUNIS.length; i++) {
+          if (s.times[i] <= t) sumPop += (MUNIS[i].pop || 0);
+        }
+        const pct = (sumPop / TOTAL_POP) * 100;
+        const x = padL + plotW * (t / maxMin);
+        const y = padT + plotH * (1 - pct / 100);
+        pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+      const dash = s.dashed ? 'stroke-dasharray="3,2"' : "";
+      html += `<polyline fill="none" stroke="${s.color}" stroke-width="${s.dashed ? 1.3 : 2}" ${dash} opacity="${s.dashed ? 0.65 : 0.95}" points="${pts.join(' ')}" />`;
+      legItems.push(`<span><span style="color:${s.color};">${s.dashed ? '┄' : '━'}</span> ${s.label}</span>`);
+    }
+
+    svg.innerHTML = html;
+    legEl.innerHTML = legItems.join("");
   }
 
   function buildWarpedCoastCache(origLat, origLon) {
@@ -1447,11 +1710,16 @@
     const isModeCompare = (transportMode === "compare");
     const isCompare = isModeCompare || (transportMode === "car" && carCompareMode && compareOriginIdx >= 0);
 
+    const timesA = new Float64Array(MUNIS.length);
+    const timesB = new Float64Array(MUNIS.length);
+
     for (let i = 0; i < muniResults.length; i++) {
       const item = muniResults[i];
       const marker = muniMarkers[i];
       const dc = muniDispCoords[i];
       const pop = item.m.pop || 0;
+      timesA[i] = item.time;
+      timesB[i] = item.timeB;
 
       if (!isCompare && !isFinite(item.time)) {
         if (muniLayer.hasLayer(marker)) muniLayer.removeLayer(marker);
@@ -1523,24 +1791,64 @@
       if (!muniLayer.hasLayer(marker)) marker.addTo(muniLayer);
     }
 
+    const impactBox = document.getElementById("disruptImpactBox");
+    const isWhatIfActive = (transportMode === "transit") && (!allowShinkansen || !allowAir || disruptionScenario !== "none");
+
     if (isCompare) {
       const totalPopReach = winAPop + winBPop + tieABPop || 1;
       const nameA = isModeCompare ? "公共交通" : MUNIS[currentOriginMuniIdx].c;
       const nameB = isModeCompare ? "自動車" : MUNIS[compareOriginIdx].c;
+      document.getElementById("hudTitle").textContent = isModeCompare ? "⚖️ 公vs車 勢力比較" : "⚖️ 2地点ボロノイ比較";
       document.getElementById("statsBox").innerHTML =
         `<span style="color:#38bdf8;">${nameA}優勢</span>: <b>${winA}</b>市町村 / <b>${formatPop(winAPop)}</b> (${((winAPop / totalPopReach) * 100).toFixed(1)}%)<br>` +
         `<span style="color:#f97316;">${nameB}優勢</span>: <b>${winB}</b>市町村 / <b>${formatPop(winBPop)}</b> (${((winBPop / totalPopReach) * 100).toFixed(1)}%)<br>` +
         `<span style="color:#fde047;">拮抗(±${COMPARE_TIE_MIN}分)</span>: <b>${tieAB}</b>市町村 / <b>${formatPop(tieABPop)}</b>`;
+      impactBox.style.display = "none";
+      renderPopCurve([
+        { label: nameA, color: "#38bdf8", times: timesA, dashed: false },
+        { label: nameB, color: "#f97316", times: timesB, dashed: false }
+      ]);
     } else {
       const popDenom = TOTAL_POP || 1;
       const shownPopPct = ((shownPop / popDenom) * 100).toFixed(1);
       const pop2hPct = ((within2hPop / popDenom) * 100).toFixed(1);
       const avgTime = weightedPopSum > 0 ? formatTime(weightedTimeSum / weightedPopSum) : "-";
+      const medianMin = calcPopulationMedian(timesA);
+      const medianText = isFinite(medianMin) ? formatTime(medianMin) : "50%未満";
+
+      document.getElementById("hudTitle").textContent = "📊 到達人口・分析サマリー";
       document.getElementById("statsBox").innerHTML =
         `表示中: <b>${shown} / ${MUNIS.length}</b> 市町村<br>` +
         `到達可能人口: <b>${formatPop(shownPop)}</b> (${shownPopPct}%)<br>` +
         `2時間圏人口: <b>${formatPop(within2hPop)}</b> (${pop2hPct}%)<br>` +
-        `全国人口加重平均: <b>${avgTime}</b>`;
+        `人口中央値(50%): <b>${medianText}</b> / 平均: <b>${avgTime}</b>`;
+
+      if (isWhatIfActive && baselineTimes) {
+        let delayedPop = 0, cutPop = 0;
+        for (let i = 0; i < MUNIS.length; i++) {
+          const baseT = baselineTimes[i];
+          const curT = timesA[i];
+          const pop = MUNIS[i].pop || 0;
+          if (isFinite(baseT)) {
+            if (!isFinite(curT)) cutPop += pop;
+            else if (curT - baseT >= 30) delayedPop += pop;
+          }
+        }
+        impactBox.style.display = "block";
+        impactBox.innerHTML =
+          `<b>⚠ 条件変更・途絶の影響（通常時比）</b><br>` +
+          `30分以上遅延: <b>${formatPop(delayedPop)}</b> (${((delayedPop / popDenom) * 100).toFixed(1)}%)<br>` +
+          `到達不可化: <b>${formatPop(cutPop)}</b> (${((cutPop / popDenom) * 100).toFixed(1)}%)`;
+        renderPopCurve([
+          { label: "通常時", color: "#94a3b8", times: baselineTimes, dashed: true },
+          { label: "現在", color: "#38bdf8", times: timesA, dashed: false }
+        ]);
+      } else {
+        impactBox.style.display = "none";
+        renderPopCurve([
+          { label: transportMode === "car" ? "自動車" : "公共交通", color: transportMode === "car" ? "#fbbf24" : "#38bdf8", times: timesA, dashed: false }
+        ]);
+      }
     }
 
     if (!animate || !isInitialized) {
@@ -1688,6 +1996,19 @@
         seeds.push([bestI, 5.0 + (bestD * 1.3 / 25.0) * 60.0, 4]);
       }
 
+      // 通常時ベースラインの確保（What-if・途絶比較用）
+      const origKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+      if (baselineOriginKey !== origKey || !baselineTimes) {
+        if (allowShinkansen && allowAir && disruptionScenario === "none") {
+          baselineOriginKey = origKey;
+          baselineTimes = null;
+        } else {
+          const baseRes = runDijkstra(seeds, { allowShinkansen: true, allowAir: true, disruption: "none" });
+          baselineTimes = computeMuniTimesFromDijkstra(lat, lon, originBlock, baseRes, true);
+          baselineOriginKey = origKey;
+        }
+      }
+
       const res = runDijkstra(seeds);
       nodeTimes = res.dist;
       nodeModes = res.modes;
@@ -1698,6 +2019,10 @@
       const carRowOffset = (transportMode === "compare" && carMatrix)
         ? currentOriginMuniIdx * MUNIS.length
         : -1;
+
+      const curTimesTmp = (allowShinkansen && allowAir && disruptionScenario === "none")
+        ? new Float64Array(MUNIS.length)
+        : null;
 
       for (let i = 0; i < MUNIS.length; i++) {
         const m = MUNIS[i];
@@ -1731,6 +2056,8 @@
           targetNode = m.st;
         }
 
+        if (curTimesTmp) curTimesTmp[i] = total;
+
         let carTime = Infinity;
         if (carRowOffset >= 0) {
           const rawCar = carMatrix[carRowOffset + i];
@@ -1751,6 +2078,11 @@
           curLat: m.lat + (wLat - m.lat) * warpRatio,
           curLon: m.lon + (wLon - m.lon) * warpRatio
         });
+      }
+
+      if (curTimesTmp) {
+        baselineTimes = curTimesTmp;
+        baselineOriginKey = origKey;
       }
     }
 
@@ -2082,6 +2414,14 @@
     candBox.style.display = "block";
   }
 
+  // HUD 折りたたみ
+  document.getElementById("hudToggleBtn").addEventListener("click", () => {
+    const body = document.getElementById("hudBody");
+    const btn = document.getElementById("hudToggleBtn");
+    const collapsed = body.classList.toggle("collapsed");
+    btn.textContent = collapsed ? "展開" : "最小化";
+  });
+
   // 移動手段切替
   document.getElementById("btnModeTransit").addEventListener("click", () => {
     if (transportMode === "transit") return;
@@ -2111,13 +2451,17 @@
     setOrigin(currentOrigin.name, currentOrigin.lat, currentOrigin.lon, false, true);
   });
 
-  // What-if イベント
+  // What-if & 途絶イベント
   document.getElementById("chkAllowShinkansen").addEventListener("change", e => {
     allowShinkansen = e.target.checked;
     setOrigin(currentOrigin.name, currentOrigin.lat, currentOrigin.lon, false, true);
   });
   document.getElementById("chkAllowAir").addEventListener("change", e => {
     allowAir = e.target.checked;
+    setOrigin(currentOrigin.name, currentOrigin.lat, currentOrigin.lon, false, true);
+  });
+  document.getElementById("disruptionSelect").addEventListener("change", e => {
+    disruptionScenario = e.target.value;
     setOrigin(currentOrigin.name, currentOrigin.lat, currentOrigin.lon, false, true);
   });
 

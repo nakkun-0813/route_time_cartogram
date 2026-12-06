@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-時間距離カルトマップ 汎用化フェーズ - ステップ1（離島港優先・BFS到達不可検出・羅臼町補正・空港アクセス路線名対応版）
+時間距離カルトマップ 汎用化フェーズ - ステップ1（離島港優先・BFS到達不可検出・羅臼町補正・空港アクセス路線名・人口データ対応版）
 """
 
 import csv
@@ -21,6 +21,7 @@ CSV_JOIN = SOURCE_DIR / "join20260914.csv"
 CSV_LINE = SOURCE_DIR / "line20260618free.csv"
 CSV_AIR_ROUTES = BASE_DIR / "source" / "air_routes.csv"
 CSV_FERRY_ROUTES = BASE_DIR / "source" / "ferry_routes.csv"
+CSV_POPULATION = BASE_DIR / "source" / "population.csv"
 
 OUT_JS = BASE_DIR / "general_base_data.js"
 
@@ -253,6 +254,7 @@ AIRPORT_EXPRESS_LINKS = [
     ("SDJ", "仙台", 4, 17.0, "仙台空港アクセス線"),
     ("OKA", "県庁前", 47, 13.0, "ゆいレール"),
 ]
+
 # (起点ラベル, (緯度, 経度), 着点ラベル, (緯度, 経度), 走行分, バッファ分, 路線表示名)
 HIGHWAY_BUS_ROUTES = [
     # 1. 東京湾アクアライン系
@@ -299,6 +301,7 @@ HIGHWAY_BUS_ROUTES = [
     ("名古屋駅", (35.1709, 136.8815), "高山駅", (36.1408, 137.2513), 150, 20, "高速バス（飛騨）"),
     ("名古屋駅", (35.1709, 136.8815), "飯田駅", (35.5194, 137.8213), 110, 15, "高速バス（中央道）"),
 ]
+
 PRESETS = [
     {"name": "東京駅", "lat": 35.6812, "lon": 139.7671},
     {"name": "札幌駅", "lat": 43.0687, "lon": 141.3508},
@@ -542,6 +545,7 @@ def build_network():
             v = get_or_add_port(r["port2"], float(r["lat2"]), float(r["lon2"]), int(r["pref2"]))
             add_edge(u, v, float(r["ferry_min"]) + 15.0, 4, r.get("note") or "フェリー・高速船")
             ferry_edges += 1
+
     # 鉄道駅・既存港がない島嶼部の高速バス拠点ノードを登録（rail_node_count確定前に入れる）
     add_node("洲本バスセンター", 34.3426, 134.8994, 3, 28)
     add_node("大三島・伯方島BS", 34.2481, 133.0044, 3, 38)
@@ -606,11 +610,11 @@ def build_network():
         air_edges += 1
 
     print(f"  -> 実在空路エッジ: {air_edges}本, 路線名マスター: {len(line_names)}件")
-# 高速バス・海峡横断ルートの補完エッジを追加
+
+    # 高速バス・海峡横断ルートの補完エッジを追加
     def find_nearest_node_idx(lat: float, lon: float, max_km: float = 8.0):
         best_i, best_d = -1, float("inf")
         for i, nd in enumerate(nodes):
-            # nd = [name, lat, lon, ntype, pref_cd]
             if abs(lat - nd[1]) > 0.15 or abs(lon - nd[2]) > 0.15:
                 continue
             d = haversine_km(lat, lon, nd[1], nd[2])
@@ -625,15 +629,28 @@ def build_network():
         if u < 0 or v < 0 or u == v:
             print(f"  [BUS SKIP] {o_lbl}({u_d:.1f}km) <-> {d_lbl}({v_d:.1f}km)")
             continue
-        # 既存のバス・航路系と同じ mode=4 を使えばフロントエンド改修なしで動作します
         add_edge(u, v, float(t_min + buf_min), 4, lname)
         bus_edges += 1
     print(f"  -> 高速バス補完エッジ: {bus_edges}/{len(HIGHWAY_BUS_ROUTES)}本")
-    
+
+    # 人口データの読み込み
+    pop_map = {}
+    if CSV_POPULATION.exists():
+        _, pop_rows = read_csv_rows(CSV_POPULATION)
+        for pr in pop_rows:
+            cd_raw = norm_cd(pr.get("code", "")).zfill(5)[:5]
+            val_raw = str(pr.get("pop", "0")).replace(",", "").strip()
+            if cd_raw and val_raw.isdigit():
+                pop_map[cd_raw] = int(val_raw)
+        print(f"  -> 人口データ読み込み: {len(pop_map)} 件")
+    else:
+        print(f"  [警告] {CSV_POPULATION} が見つかりません（人口はすべて0になります）")
+
     # 全国1,741市町村の最寄り駅(港)・最寄り空港を事前固定
     print("[3/4] 1,741市町村をマッピング中（離島は島内空港25km制限＆港優先）...")
     _, munis_raw = read_csv_rows(CSV_MUNICIPALITIES)
     munis = []
+    total_pop = 0
 
     for r in munis_raw:
         if not r.get("lat") or not r.get("lon"):
@@ -645,6 +662,9 @@ def build_network():
             is_island = False
         pref_cd = PREF_NAME_TO_CD.get(pref_name, 0)
         m_blk = pref_to_block(pref_cd)
+        m_cd = norm_cd(r.get("code", "")).zfill(5)[:5]
+        m_pop = pop_map.get(m_cd, 0)
+        total_pop += m_pop
 
         best_st_idx, best_st_score, best_st_dist = -1, float("inf"), float("inf")
 
@@ -701,11 +721,12 @@ def build_network():
         st_acc = bus_time_min(best_st_dist) if best_st_idx >= 0 else 9999.0
 
         munis.append({
-            "cd": r.get("code", ""),
+            "cd": m_cd,
             "p": pref_name,
             "c": city_name,
             "lat": round(lat, 5),
             "lon": round(lon, 5),
+            "pop": m_pop,
             "isl": 1 if is_island else 0,
             "blk": m_blk,
             "st": best_st_idx,
@@ -735,7 +756,7 @@ def build_network():
             reason = "最寄りなし" if (m["st"] < 0 and m["ap"] < 0) else "最寄りノードが孤立（路線なし）"
             unreachable_munis.append(f"{m['p']} {m['c']} ({m['lat']}, {m['lon']}) [{reason}]")
 
-    print(f"  -> 市町村マッピング完了: {len(munis)} 件 (到達可能: {len(munis) - len(unreachable_munis)} 件)")
+    print(f"  -> 市町村マッピング完了: {len(munis)} 件 (到達可能: {len(munis) - len(unreachable_munis)} 件 / 合計人口: {total_pop:,} 人)")
     if unreachable_munis:
         print(f"  [!] 到達不可の市町村 ({len(unreachable_munis)}件):")
         for msg in unreachable_munis:

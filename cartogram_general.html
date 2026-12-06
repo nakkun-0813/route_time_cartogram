@@ -188,7 +188,7 @@
       border-top: 1px solid #1e293b;
     }
     .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
-    .stats { font-size: 11px; color: #94a3b8; line-height: 1.5; }
+    .stats { font-size: 11px; color: #94a3b8; line-height: 1.55; }
     .leaflet-popup-content-wrapper {
       background: #0f172a;
       color: #f8fafc;
@@ -369,6 +369,7 @@
       <label><input type="checkbox" id="chkGhost" checked /> 元の日本列島の輪郭（ゴースト線）</label>
       <label><input type="checkbox" id="chkRings" checked /> 同心円リング（時間ラベル付き）</label>
       <label><input type="checkbox" id="chkMunis" checked /> 全1,741市町村ポイント</label>
+      <label><input type="checkbox" id="chkPopSize" /> 人口比例でドットサイズを変更</label>
       <label><input type="checkbox" id="chkAirports" /> 空港マーカー（✈）</label>
       <label><input type="checkbox" id="chkTile" /> 背景ダーク地図タイル（通常地図用）</label>
     </div>
@@ -445,6 +446,7 @@
   const PRESETS = BASE.presets || [];
   const PREFS = BASE.prefs || [];
   const RAIL_COUNT = (BASE.meta && BASE.meta.rail_count) ? BASE.meta.rail_count : NODES.length;
+  const TOTAL_POP = MUNIS.reduce((acc, m) => acc + (m.pop || 0), 0);
 
   const KM_PER_DEG_LAT = 111.32;
   let refSpeedKmh = 90;
@@ -462,6 +464,7 @@
   let allowAir = true;
   let carCompareMode = false;
   let compareOriginIdx = -1;
+  let popSizeMode = false;
   const COMPARE_TIE_MIN = 10;
 
   const MODE_COLORS = {
@@ -562,13 +565,27 @@
     return r === 0 ? `${h}時間` : `${h}時間${r}分`;
   }
 
-  function getMarkerRadius(zoom) {
+  function formatPop(n) {
+    if (!n || n <= 0) return "0人";
+    if (n >= 10000) return `${(n / 10000).toFixed(1)}万人`;
+    return `${Math.round(n).toLocaleString()}人`;
+  }
+
+  function getBaseMarkerRadius(zoom) {
     if (zoom <= 5) return 2.2;
     if (zoom === 6) return 2.8;
     if (zoom === 7) return 3.8;
     if (zoom === 8) return 5.2;
     if (zoom === 9) return 7.2;
     return 9.5;
+  }
+
+  function getMarkerRadius(zoom, pop) {
+    const base = getBaseMarkerRadius(zoom);
+    if (!popSizeMode) return base;
+    if (!pop || pop <= 0) return Math.max(1.2, base * 0.45);
+    const scale = Math.pow(pop / 40000, 0.32);
+    return Math.max(1.4, Math.min(base * 3.6, base * scale));
   }
 
   function getNearestMuniIndex(lat, lon) {
@@ -1060,11 +1077,11 @@
 
     muniMarkers = [];
     muniDispCoords = [];
-    const radius = getMarkerRadius(map.getZoom());
+    const zoom = map.getZoom();
     for (let i = 0; i < MUNIS.length; i++) {
       const m = MUNIS[i];
       const marker = L.circleMarker([m.lat, m.lon], {
-        radius: radius,
+        radius: getMarkerRadius(zoom, m.pop),
         color: "#070b14",
         weight: 0.6,
         opacity: 0.75,
@@ -1075,7 +1092,11 @@
         const item = muniResults[i];
         if (!item) return;
 
-        let baseHtml = `<div style="font-size:13px;"><b>${item.m.p} ${item.m.c}</b><br>`;
+        const popBadge = (item.m.pop != null)
+          ? ` <span style="font-size:11px;color:#94a3b8;font-weight:normal;">(人口: ${formatPop(item.m.pop)})</span>`
+          : "";
+        let baseHtml = `<div style="font-size:13px;"><b>${item.m.p} ${item.m.c}</b>${popBadge}<br>`;
+
         if (transportMode === "compare" || (transportMode === "car" && carCompareMode && compareOriginIdx >= 0)) {
           const isModeCmp = (transportMode === "compare");
           const nameA = isModeCmp ? "公共交通" : MUNIS[currentOriginMuniIdx].c;
@@ -1417,10 +1438,12 @@
       }
     }
 
-    let shown = 0;
-    let within2h = 0;
+    let shown = 0, shownPop = 0;
+    let within2h = 0, within2hPop = 0;
+    let weightedTimeSum = 0, weightedPopSum = 0;
     let winA = 0, winB = 0, tieAB = 0;
-    const radius = getMarkerRadius(map.getZoom());
+    let winAPop = 0, winBPop = 0, tieABPop = 0;
+    const zoom = map.getZoom();
     const isModeCompare = (transportMode === "compare");
     const isCompare = isModeCompare || (transportMode === "car" && carCompareMode && compareOriginIdx >= 0);
 
@@ -1428,6 +1451,7 @@
       const item = muniResults[i];
       const marker = muniMarkers[i];
       const dc = muniDispCoords[i];
+      const pop = item.m.pop || 0;
 
       if (!isCompare && !isFinite(item.time)) {
         if (muniLayer.hasLayer(marker)) muniLayer.removeLayer(marker);
@@ -1438,16 +1462,25 @@
         continue;
       }
 
-      if (item.time <= 120) within2h++;
+      if (isFinite(item.time)) {
+        if (item.time <= 120) {
+          within2h++;
+          within2hPop += pop;
+        }
+        if (pop > 0) {
+          weightedTimeSum += item.time * pop;
+          weightedPopSum += pop;
+        }
+      }
 
       if (isCompare) {
-        if (!isFinite(item.timeB)) winA++;
-        else if (!isFinite(item.time)) winB++;
+        if (!isFinite(item.timeB)) { winA++; winAPop += pop; }
+        else if (!isFinite(item.time)) { winB++; winBPop += pop; }
         else {
           const diff = item.time - item.timeB;
-          if (Math.abs(diff) <= COMPARE_TIE_MIN) tieAB++;
-          else if (diff < 0) winA++;
-          else winB++;
+          if (Math.abs(diff) <= COMPARE_TIE_MIN) { tieAB++; tieABPop += pop; }
+          else if (diff < 0) { winA++; winAPop += pop; }
+          else { winB++; winBPop += pop; }
         }
       }
 
@@ -1467,6 +1500,7 @@
         continue;
       }
       shown++;
+      shownPop += pop;
 
       let color;
       if (isCompare) {
@@ -1477,7 +1511,7 @@
         color = MODE_COLORS[item.mode] || "#f97316";
       }
 
-      marker.setStyle({ fillColor: color, radius: radius });
+      marker.setStyle({ fillColor: color, radius: getMarkerRadius(zoom, pop) });
       marker.unbindTooltip();
       if (isModeCompare) {
         marker.bindTooltip(`${item.m.c} (公:${formatTime(item.time)} / 車:${formatTime(item.timeB)})`, { direction: "top" });
@@ -1490,18 +1524,23 @@
     }
 
     if (isCompare) {
-      const totalReach = winA + winB + tieAB || 1;
+      const totalPopReach = winAPop + winBPop + tieABPop || 1;
       const nameA = isModeCompare ? "公共交通" : MUNIS[currentOriginMuniIdx].c;
       const nameB = isModeCompare ? "自動車" : MUNIS[compareOriginIdx].c;
       document.getElementById("statsBox").innerHTML =
-        `<span style="color:#38bdf8;">${nameA}優勢</span>: <b>${winA}</b> (${((winA / totalReach) * 100).toFixed(1)}%)<br>` +
-        `<span style="color:#f97316;">${nameB}優勢</span>: <b>${winB}</b> (${((winB / totalReach) * 100).toFixed(1)}%)<br>` +
-        `<span style="color:#fde047;">拮抗(±${COMPARE_TIE_MIN}分)</span>: <b>${tieAB}</b> 市町村`;
+        `<span style="color:#38bdf8;">${nameA}優勢</span>: <b>${winA}</b>市町村 / <b>${formatPop(winAPop)}</b> (${((winAPop / totalPopReach) * 100).toFixed(1)}%)<br>` +
+        `<span style="color:#f97316;">${nameB}優勢</span>: <b>${winB}</b>市町村 / <b>${formatPop(winBPop)}</b> (${((winBPop / totalPopReach) * 100).toFixed(1)}%)<br>` +
+        `<span style="color:#fde047;">拮抗(±${COMPARE_TIE_MIN}分)</span>: <b>${tieAB}</b>市町村 / <b>${formatPop(tieABPop)}</b>`;
     } else {
-      const pct = ((within2h / MUNIS.length) * 100).toFixed(1);
+      const popDenom = TOTAL_POP || 1;
+      const shownPopPct = ((shownPop / popDenom) * 100).toFixed(1);
+      const pop2hPct = ((within2hPop / popDenom) * 100).toFixed(1);
+      const avgTime = weightedPopSum > 0 ? formatTime(weightedTimeSum / weightedPopSum) : "-";
       document.getElementById("statsBox").innerHTML =
         `表示中: <b>${shown} / ${MUNIS.length}</b> 市町村<br>` +
-        `2時間以内到達: <b>${within2h}</b> 市町村 (${pct}%)`;
+        `到達可能人口: <b>${formatPop(shownPop)}</b> (${shownPopPct}%)<br>` +
+        `2時間圏人口: <b>${formatPop(within2hPop)}</b> (${pop2hPct}%)<br>` +
+        `全国人口加重平均: <b>${avgTime}</b>`;
     }
 
     if (!animate || !isInitialized) {
@@ -1856,7 +1895,7 @@
 
     const bounds = map.getBounds();
     const center = map.getCenter();
-    const offsetPx = Math.round(getMarkerRadius(map.getZoom())) + 5;
+    const zoom = map.getZoom();
 
     const visible = [];
     for (const item of muniResults) {
@@ -1872,6 +1911,7 @@
     const top30 = visible.slice(0, 30);
 
     for (const { item } of top30) {
+      const offsetPx = Math.round(getMarkerRadius(zoom, item.m.pop)) + 5;
       const labelText = (transportMode === "compare")
         ? `${item.m.c} (公${formatTime(item.time)}/車${formatTime(item.timeB)})`
         : `${item.m.c} (${formatTime(item.time)})`;
@@ -2231,6 +2271,14 @@
     if (e.target.checked) muniLayer.addTo(map); else map.removeLayer(muniLayer);
     renderLabels();
   });
+  document.getElementById("chkPopSize").addEventListener("change", e => {
+    popSizeMode = e.target.checked;
+    const z = map.getZoom();
+    for (let i = 0; i < muniMarkers.length; i++) {
+      muniMarkers[i].setRadius(getMarkerRadius(z, MUNIS[i].pop));
+    }
+    renderLabels();
+  });
   document.getElementById("chkAirports").addEventListener("change", e => {
     if (e.target.checked) airportLayer.addTo(map); else map.removeLayer(airportLayer);
   });
@@ -2249,9 +2297,9 @@
 
   map.on("zoomend moveend", renderLabels);
   map.on("zoomend", () => {
-    const r = getMarkerRadius(map.getZoom());
+    const z = map.getZoom();
     for (let i = 0; i < muniMarkers.length; i++) {
-      muniMarkers[i].setRadius(r);
+      muniMarkers[i].setRadius(getMarkerRadius(z, MUNIS[i].pop));
     }
   });
 

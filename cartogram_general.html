@@ -385,21 +385,21 @@
       </div>
     </div>
 
-    <div id="carCompareBox" class="panel-box" style="display:none;">
+    <div id="carCompareBox" class="panel-box">
       <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:bold;color:#fbbf24;cursor:pointer;">
         <input type="checkbox" id="chkCarCompare" /> 2地点の勢力圏を比較（ボロノイ）
       </label>
       <div id="carCompareControls" style="display:none;flex-direction:column;gap:5px;">
         <div class="row">
-          <input type="text" id="compareInput" placeholder="地点B（例: 大阪市, 福岡市）" />
+          <input type="text" id="compareInput" placeholder="地点B（例: 大阪駅, 大阪市, 福岡市）" />
           <button class="car-active" id="compareSetBtn">設定</button>
         </div>
         <div class="presets" id="comparePresets">
-          <button data-city="大阪市">大阪市</button>
-          <button data-city="千代田区">東京</button>
-          <button data-city="名古屋市">名古屋市</button>
-          <button data-city="福岡市">福岡市</button>
-          <button data-city="札幌市">札幌市</button>
+          <button data-city="大阪駅">大阪駅</button>
+          <button data-city="東京駅">東京駅</button>
+          <button data-city="名古屋駅">名古屋駅</button>
+          <button data-city="博多駅">博多駅</button>
+          <button data-city="札幌駅">札幌駅</button>
         </div>
         <div id="compareStatus" style="font-size:11px;color:#cbd5e1;"></div>
       </div>
@@ -563,8 +563,8 @@
   let allowShinkansen = true;
   let allowAir = true;
   let disruptionScenario = "none";
-  let carCompareMode = false;
-  let compareOriginIdx = -1;
+  let voronoiMode = false;
+  let compareOrigin = null; // { name, lat, lon, muniIdx }
   let popSizeMode = false;
   const COMPARE_TIE_MIN = 10;
 
@@ -767,23 +767,79 @@
     return MUNIS[getNearestMuniIndex(lat, lon)] || null;
   }
 
-  function findMuniIndexByName(keyword) {
+  function resolvePointByKeyword(keyword) {
     const q = keyword.trim();
-    if (!q) return -1;
+    if (!q) return null;
+
+    // 1. プリセット完全一致
+    const presetHit = PRESETS.find(p => p.name === q);
+    if (presetHit) {
+      return {
+        name: presetHit.name,
+        lat: presetHit.lat,
+        lon: presetHit.lon,
+        muniIdx: getNearestMuniIndex(presetHit.lat, presetHit.lon)
+      };
+    }
+
+    // 2. 駅・空港ノード完全一致
+    const rawClean = q.replace(/駅$/, "");
+    for (let i = 0; i < NODES.length; i++) {
+      const nd = NODES[i];
+      const suffix = (nd[3] === 0) ? "駅" : "";
+      const disp = `${nd[0]}${suffix}`;
+      if (nd[0] === q || nd[0] === rawClean || disp === q) {
+        return {
+          name: disp,
+          lat: nd[1],
+          lon: nd[2],
+          muniIdx: getNearestMuniIndex(nd[1], nd[2])
+        };
+      }
+    }
+
+    // 3. 市町村完全一致・部分一致
     let idx = MUNIS.findIndex(m => m.c === q || (m.p + m.c) === q);
-    if (idx >= 0) return idx;
-    idx = MUNIS.findIndex(m => m.c.includes(q) || (m.p + m.c).includes(q));
-    return idx;
+    if (idx < 0) idx = MUNIS.findIndex(m => m.c.includes(q) || (m.p + m.c).includes(q));
+    if (idx >= 0) {
+      const m = MUNIS[idx];
+      return { name: m.c, lat: m.lat, lon: m.lon, muniIdx: idx };
+    }
+
+    // 4. 駅・空港ノード部分一致
+    for (let i = 0; i < NODES.length; i++) {
+      const nd = NODES[i];
+      if (nd[0].includes(rawClean)) {
+        const suffix = (nd[3] === 0) ? "駅" : "";
+        return {
+          name: `${nd[0]}${suffix}`,
+          lat: nd[1],
+          lon: nd[2],
+          muniIdx: getNearestMuniIndex(nd[1], nd[2])
+        };
+      }
+    }
+    return null;
   }
 
   function ensureDefaultCompareOrigin() {
-    if (compareOriginIdx >= 0 && compareOriginIdx !== currentOriginMuniIdx) return;
-    const fallback = (MUNIS[currentOriginMuniIdx] && MUNIS[currentOriginMuniIdx].c.includes("大阪"))
-      ? "千代田区"
-      : "大阪市";
-    const idx = findMuniIndexByName(fallback);
-    compareOriginIdx = (idx >= 0 && idx !== currentOriginMuniIdx) ? idx : ((currentOriginMuniIdx + 1) % MUNIS.length);
-    document.getElementById("compareInput").value = MUNIS[compareOriginIdx].c;
+    if (compareOrigin && haversineKm(compareOrigin.lat, compareOrigin.lon, currentOrigin.lat, currentOrigin.lon) > 1.0) {
+      return;
+    }
+    const isOsaka = currentOrigin.name.includes("大阪") || (MUNIS[currentOriginMuniIdx] && MUNIS[currentOriginMuniIdx].c.includes("大阪"));
+    const fallbackKw = isOsaka ? "東京駅" : "大阪駅";
+    const resolved = resolvePointByKeyword(fallbackKw);
+    if (resolved) {
+      compareOrigin = resolved;
+    } else {
+      const idx = (currentOriginMuniIdx + 1) % MUNIS.length;
+      compareOrigin = { name: MUNIS[idx].c, lat: MUNIS[idx].lat, lon: MUNIS[idx].lon, muniIdx: idx };
+    }
+    document.getElementById("compareInput").value = compareOrigin.name;
+  }
+
+  function isVoronoiActive() {
+    return (transportMode === "transit" || transportMode === "car") && voronoiMode && compareOrigin !== null;
   }
 
   async function ensureCarMatrixLoaded() {
@@ -1083,6 +1139,18 @@
            `<div style="color:#94a3b8;margin-bottom:2px;">主な経由道路（幹線グラフ概略）:</div>${rows}${more}</div>`;
   }
 
+  function getCompareNames() {
+    if (transportMode === "compare") {
+      return ["公共交通", "自動車"];
+    }
+    if (transportMode === "car") {
+      const nameA = MUNIS[currentOriginMuniIdx] ? MUNIS[currentOriginMuniIdx].c : currentOrigin.name;
+      const nameB = (compareOrigin && MUNIS[compareOrigin.muniIdx]) ? MUNIS[compareOrigin.muniIdx].c : (compareOrigin ? compareOrigin.name : "地点B");
+      return [nameA, nameB];
+    }
+    return [currentOrigin.name, compareOrigin ? compareOrigin.name : "地点B"];
+  }
+
   function updateLegendAndHeader() {
     const sub = document.getElementById("subTitle");
     const legend = document.getElementById("legendBox");
@@ -1119,10 +1187,9 @@
       whatIfBox.style.display = "none";
       compareBox.style.display = "flex";
 
-      if (carCompareMode && compareOriginIdx >= 0) {
-        const nameA = MUNIS[currentOriginMuniIdx] ? MUNIS[currentOriginMuniIdx].c : "地点A";
-        const nameB = MUNIS[compareOriginIdx] ? MUNIS[compareOriginIdx].c : "地点B";
-        sub.textContent = `2地点勢力圏比較（${nameA} vs ${nameB}）`;
+      if (isVoronoiActive()) {
+        const [nameA, nameB] = getCompareNames();
+        sub.textContent = `2地点勢力圏比較（自動車：${nameA} vs ${nameB}）`;
         legend.innerHTML = `
           <div><span class="dot" style="background:#38bdf8;"></span>${nameA}が早い</div>
           <div><span class="dot" style="background:#f97316;"></span>${nameB}が早い</div>
@@ -1141,26 +1208,37 @@
     } else {
       btnTransit.classList.add("primary");
       whatIfBox.style.display = "flex";
-      compareBox.style.display = "none";
+      compareBox.style.display = "flex";
 
       const conds = [];
       if (!allowShinkansen) conds.push("新幹線OFF");
       if (!allowAir) conds.push("航空便OFF");
       if (disruptionScenario !== "none") conds.push(DISRUPTION_LABELS[disruptionScenario]);
       const condText = conds.length > 0 ? ` [${conds.join(" / ")}]` : "";
-      sub.textContent = `全国任意起点対応（公共交通機関・地形変形版）${condText}`;
 
-      legend.innerHTML = `
-        <div><span class="dot" style="background:#c084fc;"></span>新幹線</div>
-        <div><span class="dot" style="background:#22c55e;"></span>在来線・私鉄</div>
-        <div><span class="dot" style="background:#38bdf8;"></span>空路（飛行機）</div>
-        <div><span class="dot" style="background:#f97316;"></span>路線バス・フェリー</div>
-      `;
+      if (isVoronoiActive()) {
+        const [nameA, nameB] = getCompareNames();
+        sub.textContent = `2地点勢力圏比較（公共交通：${nameA} vs ${nameB}）${condText}`;
+        legend.innerHTML = `
+          <div><span class="dot" style="background:#38bdf8;"></span>${nameA}が早い</div>
+          <div><span class="dot" style="background:#f97316;"></span>${nameB}が早い</div>
+          <div><span class="dot" style="background:#fde047;"></span>拮抗 (±${COMPARE_TIE_MIN}分)</div>
+          <div><span class="dot" style="background:#64748b;"></span>両方到達不可</div>
+        `;
+      } else {
+        sub.textContent = `全国任意起点対応（公共交通機関・地形変形版）${condText}`;
+        legend.innerHTML = `
+          <div><span class="dot" style="background:#c084fc;"></span>新幹線</div>
+          <div><span class="dot" style="background:#22c55e;"></span>在来線・私鉄</div>
+          <div><span class="dot" style="background:#38bdf8;"></span>空路（飛行機）</div>
+          <div><span class="dot" style="background:#f97316;"></span>路線バス・フェリー</div>
+        `;
+      }
     }
   }
 
   function updateZoomLimit() {
-    // 低ズーム時の意図しない自動パン（押し戻し）を防ぐため、動的な境界制限は行わない
+    // 低ズーム時の自動押し戻しを防ぐため何もしない
   }
 
   function drawGhostJapan() {
@@ -1243,10 +1321,8 @@
           : "";
         let baseHtml = `<div style="font-size:13px;"><b>${item.m.p} ${item.m.c}</b>${popBadge}<br>`;
 
-        if (transportMode === "compare" || (transportMode === "car" && carCompareMode && compareOriginIdx >= 0)) {
-          const isModeCmp = (transportMode === "compare");
-          const nameA = isModeCmp ? "公共交通" : MUNIS[currentOriginMuniIdx].c;
-          const nameB = isModeCmp ? "自動車" : MUNIS[compareOriginIdx].c;
+        if (transportMode === "compare" || isVoronoiActive()) {
+          const [nameA, nameB] = getCompareNames();
           const tA = item.time;
           const tB = item.timeB;
           let verdict = "到達不可";
@@ -1288,6 +1364,38 @@
         targetLat: m.lat, targetLon: m.lon
       });
     }
+  }
+
+  function buildSeedsForPoint(lat, lon) {
+    const seeds = [];
+    for (let i = 0; i < NODES.length; i++) {
+      const nd = NODES[i];
+      if (Math.abs(nd[1] - lat) > 0.35 || Math.abs(nd[2] - lon) > 0.35) continue;
+      const d = haversineKm(lat, lon, nd[1], nd[2]);
+      if (d <= 1.5) {
+        seeds.push([i, Math.max(1.0, d * 12.0), 4]);
+      } else if (d <= 25.0) {
+        seeds.push([i, 5.0 + (d * 1.3 / 25.0) * 60.0, 4]);
+      }
+    }
+    if (seeds.length === 0) {
+      let bestI = 0, bestD = Infinity;
+      for (let i = 0; i < NODES.length; i++) {
+        const d = haversineKm(lat, lon, NODES[i][1], NODES[i][2]);
+        if (d < bestD) { bestD = d; bestI = i; }
+      }
+      seeds.push([bestI, 5.0 + (bestD * 1.3 / 25.0) * 60.0, 4]);
+    }
+    return seeds;
+  }
+
+  function getBlockForPoint(lat, lon) {
+    let originBlock = 0, minOrigD = Infinity;
+    for (const m of MUNIS) {
+      const d = haversineKm(lat, lon, m.lat, m.lon);
+      if (d < minOrigD) { minOrigD = d; originBlock = m.blk || 0; }
+    }
+    return originBlock;
   }
 
   function runDijkstra(seeds, opts = {}) {
@@ -1465,7 +1573,6 @@
     const stepMin = 15;
 
     let html = "";
-    // 背景グリッド
     for (const pct of [0, 25, 50, 75, 100]) {
       const y = padT + plotH * (1 - pct / 100);
       html += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${pct === 50 ? '#334155' : '#1e293b'}" stroke-width="${pct === 50 ? 1 : 0.7}" stroke-dasharray="${pct === 50 ? '2,2' : ''}" />`;
@@ -1479,7 +1586,6 @@
       html += `<text x="${x.toFixed(1)}" y="${H - 4}" text-anchor="middle" fill="#64748b" font-size="8.5">${h}h</text>`;
     }
 
-    // フィルタ縦線
     if (isFinite(maxFilterMin) && maxFilterMin > 0 && maxFilterMin <= maxMin) {
       const fx = padL + plotW * (maxFilterMin / maxMin);
       html += `<line x1="${fx.toFixed(1)}" y1="${padT}" x2="${fx.toFixed(1)}" y2="${H - padB}" stroke="#facc15" stroke-width="1" stroke-dasharray="2,2" />`;
@@ -1691,7 +1797,7 @@
     let winAPop = 0, winBPop = 0, tieABPop = 0;
     const zoom = map.getZoom();
     const isModeCompare = (transportMode === "compare");
-    const isCompare = isModeCompare || (transportMode === "car" && carCompareMode && compareOriginIdx >= 0);
+    const isCompare = isModeCompare || isVoronoiActive();
 
     const timesA = new Float64Array(MUNIS.length);
     const timesB = new Float64Array(MUNIS.length);
@@ -1779,9 +1885,9 @@
 
     if (isCompare) {
       const totalPopReach = winAPop + winBPop + tieABPop || 1;
-      const nameA = isModeCompare ? "公共交通" : MUNIS[currentOriginMuniIdx].c;
-      const nameB = isModeCompare ? "自動車" : MUNIS[compareOriginIdx].c;
-      document.getElementById("hudTitle").textContent = isModeCompare ? "⚖️ 公vs車 勢力比較" : "⚖️ 2地点ボロノイ比較";
+      const [nameA, nameB] = getCompareNames();
+      const modeTag = isModeCompare ? "公vs車 勢力比較" : (transportMode === "car" ? "2地点ボロノイ（自動車）" : "2地点ボロノイ（公共交通）");
+      document.getElementById("hudTitle").textContent = `⚖️ ${modeTag}`;
       document.getElementById("statsBox").innerHTML =
         `<span style="color:#38bdf8;">${nameA}優勢</span>: <b>${winA}</b>市町村 / <b>${formatPop(winAPop)}</b> (${((winAPop / totalPopReach) * 100).toFixed(1)}%)<br>` +
         `<span style="color:#f97316;">${nameB}優勢</span>: <b>${winB}</b>市町村 / <b>${formatPop(winBPop)}</b> (${((winBPop / totalPopReach) * 100).toFixed(1)}%)<br>` +
@@ -1852,7 +1958,6 @@
         }
       }
       renderLabels();
-      updateZoomLimit();
       return;
     }
 
@@ -1885,7 +1990,6 @@
       } else {
         morphRafId = null;
         renderLabels();
-        updateZoomLimit();
       }
     }
     morphRafId = requestAnimationFrame(step);
@@ -1926,10 +2030,10 @@
     muniResults = [];
 
     if (transportMode === "car" && carMatrix) {
-      if (carCompareMode) ensureDefaultCompareOrigin();
+      if (voronoiMode) ensureDefaultCompareOrigin();
       const origMuni = MUNIS[currentOriginMuniIdx];
       const rowOffsetA = currentOriginMuniIdx * MUNIS.length;
-      const rowOffsetB = (carCompareMode && compareOriginIdx >= 0) ? (compareOriginIdx * MUNIS.length) : -1;
+      const rowOffsetB = isVoronoiActive() ? (compareOrigin.muniIdx * MUNIS.length) : -1;
 
       for (let i = 0; i < MUNIS.length; i++) {
         const m = MUNIS[i];
@@ -1953,31 +2057,10 @@
         });
       }
     } else {
-      let originBlock = 0, minOrigD = Infinity;
-      for (const m of MUNIS) {
-        const d = haversineKm(lat, lon, m.lat, m.lon);
-        if (d < minOrigD) { minOrigD = d; originBlock = m.blk || 0; }
-      }
+      if (transportMode === "transit" && voronoiMode) ensureDefaultCompareOrigin();
 
-      const seeds = [];
-      for (let i = 0; i < NODES.length; i++) {
-        const nd = NODES[i];
-        if (Math.abs(nd[1] - lat) > 0.35 || Math.abs(nd[2] - lon) > 0.35) continue;
-        const d = haversineKm(lat, lon, nd[1], nd[2]);
-        if (d <= 1.5) {
-          seeds.push([i, Math.max(1.0, d * 12.0), 4]);
-        } else if (d <= 25.0) {
-          seeds.push([i, 5.0 + (d * 1.3 / 25.0) * 60.0, 4]);
-        }
-      }
-      if (seeds.length === 0) {
-        let bestI = 0, bestD = Infinity;
-        for (let i = 0; i < NODES.length; i++) {
-          const d = haversineKm(lat, lon, NODES[i][1], NODES[i][2]);
-          if (d < bestD) { bestD = d; bestI = i; }
-        }
-        seeds.push([bestI, 5.0 + (bestD * 1.3 / 25.0) * 60.0, 4]);
-      }
+      const originBlock = getBlockForPoint(lat, lon);
+      const seeds = buildSeedsForPoint(lat, lon);
 
       // 通常時ベースラインの確保（What-if・途絶比較用）
       const origKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
@@ -1998,6 +2081,17 @@
       nodePrev = res.prevNode;
       nodePrevLine = res.prevLine;
       const nodeUsedAir = res.usedAir;
+
+      // 公共交通ボロノイ（地点B）の計算
+      let transitTimesB = null;
+      if (transportMode === "transit" && isVoronoiActive()) {
+        const bLat = compareOrigin.lat;
+        const bLon = compareOrigin.lon;
+        const bBlock = getBlockForPoint(bLat, bLon);
+        const seedsB = buildSeedsForPoint(bLat, bLon);
+        const resB = runDijkstra(seedsB);
+        transitTimesB = computeMuniTimesFromDijkstra(bLat, bLon, bBlock, resB, allowAir);
+      }
 
       const carRowOffset = (transportMode === "compare" && carMatrix)
         ? currentOriginMuniIdx * MUNIS.length
@@ -2041,14 +2135,16 @@
 
         if (curTimesTmp) curTimesTmp[i] = total;
 
-        let carTime = Infinity;
+        let timeB = Infinity;
         if (carRowOffset >= 0) {
           const rawCar = carMatrix[carRowOffset + i];
-          carTime = (rawCar === CAR_UNREACHABLE) ? Infinity : rawCar;
+          timeB = (rawCar === CAR_UNREACHABLE) ? Infinity : rawCar;
+        } else if (transitTimesB) {
+          timeB = transitTimesB[i];
         }
 
         const baseWarpTime = (transportMode === "compare")
-          ? Math.min(total, carTime)
+          ? Math.min(total, timeB)
           : total;
         const warpTime = isFinite(baseWarpTime)
           ? Math.min(baseWarpTime, CAR_MAX_WARP_MIN)
@@ -2056,7 +2152,7 @@
 
         const [wLat, wLon] = isFinite(warpTime) ? computeWarpedLatLng(m.lat, m.lon, warpTime) : [m.lat, m.lon];
         muniResults.push({
-          m, muniIdx: i, time: total, timeB: carTime, warpTime, mode: mainMode, via: viaName, targetNode,
+          m, muniIdx: i, time: total, timeB, warpTime, mode: mainMode, via: viaName, targetNode,
           wLat, wLon,
           curLat: m.lat + (wLat - m.lat) * warpRatio,
           curLon: m.lon + (wLon - m.lon) * warpRatio
@@ -2074,6 +2170,7 @@
 
     updateLegendAndHeader();
     drawOriginAndRings();
+    updateZoomLimit();
     requestWarpedCoastAndApply(lat, lon, animate);
     renderDestList();
     if (panToOrigin) map.panTo([lat, lon]);
@@ -2083,10 +2180,11 @@
     if (originMarker) { map.removeLayer(originMarker); originMarker = null; }
     if (compareMarker) { map.removeLayer(compareMarker); compareMarker = null; }
 
-    const isCarCompare = (transportMode === "car" && carCompareMode && compareOriginIdx >= 0);
-    const labelA = isCarCompare ? `★ 地点A: ${MUNIS[currentOriginMuniIdx].c}` : `★ 起点: ${currentOrigin.name}`;
-    const bgA = isCarCompare ? "#0284c7" : "#dc2626";
-    const bdA = isCarCompare ? "#7dd3fc" : "#fca5a5";
+    const voronoiOn = isVoronoiActive();
+    const [nameA, nameB] = getCompareNames();
+    const labelA = voronoiOn ? `★ 地点A: ${nameA}` : `★ 起点: ${currentOrigin.name}`;
+    const bgA = voronoiOn ? "#0284c7" : "#dc2626";
+    const bdA = voronoiOn ? "#7dd3fc" : "#fca5a5";
 
     originMarker = L.marker([currentOrigin.lat, currentOrigin.lon], {
       icon: L.divIcon({
@@ -2097,17 +2195,16 @@
       zIndexOffset: 1000
     }).addTo(map);
 
-    if (isCarCompare) {
-      const mB = MUNIS[compareOriginIdx];
-      compareMarker = L.marker([mB.lat, mB.lon], {
+    if (voronoiOn && compareOrigin) {
+      compareMarker = L.marker([compareOrigin.lat, compareOrigin.lon], {
         icon: L.divIcon({
           className: "",
-          html: `<div style="background:#ea580c;color:#fff;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:bold;white-space:nowrap;border:1px solid #fdba74;box-shadow:0 0 10px rgba(0,0,0,0.6);transform:translate(-50%,-130%);">◆ 地点B: ${mB.c}</div>`,
+          html: `<div style="background:#ea580c;color:#fff;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:bold;white-space:nowrap;border:1px solid #fdba74;box-shadow:0 0 10px rgba(0,0,0,0.6);transform:translate(-50%,-130%);">◆ 地点B: ${nameB}</div>`,
           iconSize: [0, 0]
         }),
         zIndexOffset: 1000
       }).addTo(map);
-      document.getElementById("compareStatus").textContent = `比較中: ${MUNIS[currentOriginMuniIdx].c} (青) vs ${mB.c} (橙)`;
+      document.getElementById("compareStatus").textContent = `比較中: ${nameA} (青) vs ${nameB} (橙)`;
     }
 
     ringLayer.clearLayers();
@@ -2215,7 +2312,7 @@
     const visible = [];
     for (const item of muniResults) {
       if (!isFinite(item.time) && !isFinite(item.timeB)) continue;
-      const refT = (transportMode === "compare") ? Math.min(item.time, item.timeB) : item.time;
+      const refT = (transportMode === "compare" || isVoronoiActive()) ? Math.min(item.time, item.timeB) : item.time;
       if (isFinite(maxFilterMin) && refT > maxFilterMin) continue;
       if (!bounds.contains([item.curLat, item.curLon])) continue;
       const d2 = (item.curLat - center.lat) ** 2 + (item.curLon - center.lon) ** 2;
@@ -2229,7 +2326,9 @@
       const offsetPx = Math.round(getMarkerRadius(zoom, item.m.pop)) + 5;
       const labelText = (transportMode === "compare")
         ? `${item.m.c} (公${formatTime(item.time)}/車${formatTime(item.timeB)})`
-        : `${item.m.c} (${formatTime(item.time)})`;
+        : isVoronoiActive()
+          ? `${item.m.c} (A:${formatTime(item.time)}/B:${formatTime(item.timeB)})`
+          : `${item.m.c} (${formatTime(item.time)})`;
       L.marker([item.curLat, item.curLon], {
         icon: L.divIcon({
           className: "",
@@ -2448,22 +2547,22 @@
     setOrigin(currentOrigin.name, currentOrigin.lat, currentOrigin.lon, false, true);
   });
 
-  // 2地点勢力圏比較イベント
-  function setCompareCityByKeyword(kw) {
-    const idx = findMuniIndexByName(kw);
-    if (idx < 0) {
-      alert(`市町村「${kw}」が見つかりませんでした。`);
+  // 2地点勢力圏比較イベント（公共交通・自動車共通）
+  function setComparePointByKeyword(kw) {
+    const pt = resolvePointByKeyword(kw);
+    if (!pt) {
+      alert(`地点「${kw}」が見つかりませんでした。駅名・市町村名で入力してください。`);
       return;
     }
-    compareOriginIdx = idx;
-    document.getElementById("compareInput").value = MUNIS[idx].c;
+    compareOrigin = pt;
+    document.getElementById("compareInput").value = pt.name;
     setOrigin(currentOrigin.name, currentOrigin.lat, currentOrigin.lon, false, false);
   }
 
   document.getElementById("chkCarCompare").addEventListener("change", e => {
-    carCompareMode = e.target.checked;
-    document.getElementById("carCompareControls").style.display = carCompareMode ? "flex" : "none";
-    if (carCompareMode) {
+    voronoiMode = e.target.checked;
+    document.getElementById("carCompareControls").style.display = voronoiMode ? "flex" : "none";
+    if (voronoiMode) {
       ensureDefaultCompareOrigin();
       if (warpRatio > 0.001) {
         updateWarp(0, true);
@@ -2473,13 +2572,13 @@
   });
 
   document.getElementById("compareSetBtn").addEventListener("click", () => {
-    setCompareCityByKeyword(document.getElementById("compareInput").value);
+    setComparePointByKeyword(document.getElementById("compareInput").value);
   });
   document.getElementById("compareInput").addEventListener("keydown", e => {
-    if (e.key === "Enter") setCompareCityByKeyword(e.target.value);
+    if (e.key === "Enter") setComparePointByKeyword(e.target.value);
   });
   document.querySelectorAll("#comparePresets button").forEach(btn => {
-    btn.addEventListener("click", () => setCompareCityByKeyword(btn.dataset.city));
+    btn.addEventListener("click", () => setComparePointByKeyword(btn.dataset.city));
   });
 
   const presetBox = document.getElementById("presetBtns");
@@ -2542,6 +2641,7 @@
     }
 
     drawOriginAndRings();
+    updateZoomLimit();
     requestWarpedCoastAndApply(lat, lon, animate);
   }
 

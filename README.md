@@ -122,10 +122,12 @@ python build_car_route_graph.py
 
 ## 使用技術・データソース・クレジット
 
-- **地図描画**: [Leaflet](https://leafletjs.com/) / Esri World Dark Gray Base
-- **道路ネットワーク・経路計算**: [OpenStreetMap](https://www.openstreetmap.org/) / [OSRM (Open Source Routing Machine)](https://project-osrm.org/)
-- **人口統計**: [e-Stat（政府統計の総合窓口）](https://www.e-stat.go.jp/) 令和2年国勢調査
-- **航空路線データ**: [公共交通オープンデータセンター（ODPT）](https://www.odpt.org/)
-- **前処理**: Python (`osmium`, 標準ライブラリ)
+- **人口統計**: e-Stat（政府統計の総合窓口）令和2年国勢調査（API経由で取得）
+  - ※ このサービスは、政府統計総合窓口(e-Stat)のAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。
+- **道路ネットワーク・経路計算**: OpenStreetMap（© OpenStreetMap contributors, ODbL）/ OSRM（Open Source Routing Machine）
+- **航空路線データ**: 公共交通オープンデータセンター（ODPT）
+- **鉄道・駅・路線・自治体・航路データ**: 各種オープンデータ／事前整備CSV（`source/` 配下）
+- **都道府県輪郭データ**: `japan.geojson`（`dataofjapan/land` 等、配布元条件に準拠）
+- **地図描画・背景タイル**: Leaflet / Esri World Dark Gray Base
 
 > このサービスは、政府統計総合窓口(e-Stat)のAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。

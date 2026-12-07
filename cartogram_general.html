@@ -689,7 +689,7 @@
   const map = L.map("map", {
     zoomControl: true,
     preferCanvas: true,
-    maxBoundsViscosity: 0.75
+    minZoom: 3
   }).setView([currentOrigin.lat, currentOrigin.lon], 5);
 
   const darkTile = L.tileLayer(
@@ -1160,24 +1160,7 @@
   }
 
   function updateZoomLimit() {
-    const pts = [[currentOrigin.lat, currentOrigin.lon]];
-    for (let i = 0; i < muniResults.length; i++) {
-      const r = muniResults[i];
-      if (!isFinite(r.time) && !isFinite(r.timeB)) continue;
-      pts.push([r.curLat, r.curLon]);
-    }
-    if (pts.length < 2) return;
-
-    const bounds = L.latLngBounds(pts);
-    const fitZoom = map.getBoundsZoom(bounds, false);
-    const minAllowed = Math.max(2, Math.floor(fitZoom) - 1);
-
-    map.setMinZoom(minAllowed);
-    map.setMaxBounds(bounds.pad(0.45));
-
-    if (map.getZoom() < minAllowed) {
-      map.setZoom(minAllowed);
-    }
+    // 低ズーム時の意図しない自動パン（押し戻し）を防ぐため、動的な境界制限は行わない
   }
 
   function drawGhostJapan() {
